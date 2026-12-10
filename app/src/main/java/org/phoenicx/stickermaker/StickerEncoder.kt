@@ -4,6 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RectF
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -49,8 +52,10 @@ object StickerEncoder {
         startMs: Long,
         endMs: Long,
         fps: Int,
-        fit: Boolean,
-        crop: Float,
+        zoom: Float,
+        tx: Float,
+        ty: Float,
+        shape: Shape,
         progress: (String, Int) -> Unit,
         cancelled: () -> Boolean
     ): Result {
@@ -71,13 +76,33 @@ object StickerEncoder {
             val n = (lenMs * fps / 1000).toInt().coerceIn(2, 200)
             val stepMs = 1000.0 / fps
 
-            // Scale and position of the video inside the 512 x 512 canvas
-            val scale = if (fit) min(SIZE.toFloat() / vw, SIZE.toFloat() / vh)
-            else max(SIZE.toFloat() / vw, SIZE.toFloat() / vh)
-            val dw = max(2, (vw * scale).roundToInt())
-            val dh = max(2, (vh * scale).roundToInt())
-            val dx = if (dw > SIZE) -(dw - SIZE) * crop.coerceIn(0f, 1f) else (SIZE - dw) / 2f
-            val dy = if (dh > SIZE) -(dh - SIZE) * crop.coerceIn(0f, 1f) else (SIZE - dh) / 2f
+            // Where the video sits inside the 512 x 512 sticker (same maths as the preview)
+            val cover = SIZE.toFloat() / min(vw, vh)
+            val destW = vw * cover * zoom
+            val destH = vh * cover * zoom
+            val destL = SIZE / 2f + tx - destW / 2f
+            val destT = SIZE / 2f + ty - destH / 2f
+            val dest = RectF(destL, destT, destL + destW, destT + destH)
+            val covers = destL <= 0f && destT <= 0f && destL + destW >= SIZE && destT + destH >= SIZE
+            val needsAlpha = !(shape.isFull && covers)
+
+            // Ask the decoder for no more pixels than will be visible
+            val ratio = min(1f, destW / vw)
+            val reqW = max(2, (vw * ratio).roundToInt())
+            val reqH = max(2, (vh * ratio).roundToInt())
+
+            // Mask for the chosen shape
+            val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+            }
+            val mask: Bitmap? = if (shape.isFull) null else {
+                val mb = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+                Canvas(mb).drawPath(
+                    shape.path(SIZE.toFloat()),
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF000000.toInt() }
+                )
+                mb
+            }
 
             // Step 1: read every frame once and keep it as raw pixels on disk
             val frameBytes = SIZE * SIZE * 4
@@ -93,12 +118,13 @@ object StickerEncoder {
                     progress("Reading frames ${i + 1}/$n", i * 40 / n)
                     val tUs = ((startMs + i * stepMs) * 1000).toLong()
                     val src = mmr.getScaledFrameAtTime(
-                        tUs, MediaMetadataRetriever.OPTION_CLOSEST, dw, dh
+                        tUs, MediaMetadataRetriever.OPTION_CLOSEST, reqW, reqH
                     )
                     if (src != null) {
                         canvasBmp.eraseColor(0)
-                        canvas.drawBitmap(src, dx, dy, paint)
+                        canvas.drawBitmap(src, null, dest, paint)
                         src.recycle()
+                        if (mask != null) canvas.drawBitmap(mask, 0f, 0f, maskPaint)
                         buf.clear()
                         canvasBmp.copyPixelsToBuffer(buf)
                         if (thumb == null) thumb = Bitmap.createScaledBitmap(canvasBmp, 96, 96, true)
@@ -123,7 +149,7 @@ object StickerEncoder {
                     rf.seek(fi.toLong() * frameBytes)
                     rf.readFully(tmp)
                     fb.copyPixelsFromBuffer(ByteBuffer.wrap(tmp))
-                    fb.setHasAlpha(fit)
+                    fb.setHasAlpha(needsAlpha)
                     still.reset()
                     compressStill(fb, quality, still)
                     stills.add(still.toByteArray())

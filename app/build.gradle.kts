@@ -11,8 +11,17 @@ android {
         applicationId = "org.phoenicx.stickermaker"
         minSdk = 28
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 
     signingConfigs {
@@ -41,4 +50,9 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+dependencies {
+    // yt-dlp for Android: downloads videos from YouTube, Instagram and many other sites
+    implementation("io.github.junkfood02.youtubedl-android:library:0.17.4")
 }
