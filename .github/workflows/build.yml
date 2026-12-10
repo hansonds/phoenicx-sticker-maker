@@ -24,7 +24,15 @@ jobs:
           gradle-version: 8.14.3
 
       - name: Build release APK
-        run: gradle --no-daemon assembleRelease
+        run: |
+          set -o pipefail
+          gradle --no-daemon assembleRelease 2>&1 | tee build.log
+
+      - name: Show build errors
+        if: failure()
+        run: |
+          msg=$(grep -E "^e: |What went wrong|Could not |Unresolved|error:|Execution failed|> " build.log | head -40 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::error title=Gradle errors::$msg"
 
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk Phoenicx-Sticker-Maker.apk
