@@ -251,9 +251,9 @@ class MainActivity : Activity() {
     private fun startDownload(url: String) {
         downloading = true
         val col = column()
-        col.addView(Ui.label(this, "Downloading video…", 20f, bold = true))
+        col.addView(Ui.label(this, "Opening link…", 20f, bold = true))
         col.addView(Ui.label(this, url, 12f, Ui.MUTED), lp(-2, -2, 6))
-        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true }
         col.addView(bar, lp(-1, -2, 24))
         val status: TextView = Ui.label(this, "Starting… the first time can take a little longer", 13f, Ui.MUTED)
         col.addView(status, lp(-2, -2, 8))
@@ -266,18 +266,19 @@ class MainActivity : Activity() {
 
         Thread {
             try {
-                val f = LinkDownloader.download(this, url) { p, line ->
-                    runOnUiThread {
-                        if (downloading) {
-                            bar.progress = p.toInt().coerceIn(0, 100)
-                            status.text = line.take(120)
-                        }
-                    }
+                val stream = LinkDownloader.resolve(this, url) { line ->
+                    runOnUiThread { if (downloading) status.text = line }
                 }
+                val info = VideoInfo.read(this, Uri.parse(stream))
                 runOnUiThread {
                     if (downloading) {
                         downloading = false
-                        openVideo(Uri.fromFile(f))
+                        if (info == null) {
+                            showHome()
+                            toast("Could not play this video")
+                        } else {
+                            openVideo(Uri.parse(stream), info)
+                        }
                     }
                 }
             } catch (t: Throwable) {
@@ -286,7 +287,7 @@ class MainActivity : Activity() {
                         downloading = false
                         showHome()
                         AlertDialog.Builder(this)
-                            .setTitle("Could not download")
+                            .setTitle("Could not open the link")
                             .setMessage((t.message ?: t.javaClass.simpleName).take(600))
                             .setPositiveButton("OK", null)
                             .show()
@@ -298,8 +299,8 @@ class MainActivity : Activity() {
 
     // ----------------------------------------------------------------- editor
 
-    private fun openVideo(uri: Uri) {
-        val info = VideoInfo.read(this, uri)
+    private fun openVideo(uri: Uri, known: VideoInfo? = null) {
+        val info = known ?: VideoInfo.read(this, uri)
         if (info == null) {
             toast("Can't read this video")
             showHome()
@@ -334,6 +335,27 @@ class MainActivity : Activity() {
                     },
                     REQ_AUDIO
                 )
+            }
+
+            override fun shareClip(uri: Uri) {
+                val i = Intent(Intent.ACTION_SEND).apply {
+                    type = "video/mp4"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val wa = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull {
+                    try { packageManager.getPackageInfo(it, 0); true } catch (_: Exception) { false }
+                }
+                try {
+                    if (wa != null) {
+                        i.setPackage(wa)
+                        startActivity(i)
+                    } else {
+                        startActivity(Intent.createChooser(i, "Share clip"))
+                    }
+                } catch (_: Exception) {
+                    toast("Could not open WhatsApp")
+                }
             }
 
             override fun openWhatsApp() {

@@ -34,6 +34,7 @@ interface EditorHost {
     fun saveSticker(file: File, emoji: String, thumb: Bitmap)
     fun requestMic(cb: (Boolean) -> Unit)
     fun pickAudio(cb: (Uri?) -> Unit)
+    fun shareClip(uri: Uri)
     fun openWhatsApp()
 }
 
@@ -95,6 +96,9 @@ class EditorView(
 
     private fun dp(v: Int) = Ui.dp(act, v)
 
+    private val remote = uri.scheme == "http" || uri.scheme == "https"
+    private var fetcher: Transformer? = null
+
     private val tick = object : Runnable {
         override fun run() {
             if (released) return
@@ -150,6 +154,28 @@ class EditorView(
         crop.player.load(uri)
 
         col.addView(Ui.label(act, "Pinch to zoom, drag to move the video inside the frame.", 12f, Ui.MUTED), Ui.lp(act, -2, -2, 6))
+
+        // shapes
+        col.addView(Ui.label(act, "Frame shape  (tap to choose)", 14f, Color.WHITE, bold = true), Ui.lp(act, -2, -2, 14))
+        val shapeRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
+        val icons = ArrayList<ShapeIconView>()
+        for (sh in Shape.values()) {
+            val iv = ShapeIconView(act, sh).apply {
+                background = Ui.round(act, Ui.CARD, 10)
+                selectedShape = sh == this@EditorView.shape
+                setOnClickListener {
+                    this@EditorView.shape = sh
+                    crop.overlay.shape = sh
+                    icons.forEach { it.selectedShape = it.shape == sh }
+                }
+            }
+            icons.add(iv)
+            shapeRow.addView(iv, LinearLayout.LayoutParams(dp(52), dp(52)).apply { rightMargin = dp(8) })
+        }
+        col.addView(HorizontalScrollView(act).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(shapeRow)
+        }, Ui.lp(act, -1, -2, 6))
 
         // play + zoom row
         val row1 = LinearLayout(act).apply {
@@ -208,28 +234,6 @@ class EditorView(
             Ui.lp(act, -2, -2, 2)
         )
         updateTrimLabel()
-
-        // shapes
-        col.addView(Ui.label(act, "Frame shape", 13f, Ui.MUTED), Ui.lp(act, -2, -2, 18))
-        val shapeRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
-        val icons = ArrayList<ShapeIconView>()
-        for (sh in Shape.values()) {
-            val iv = ShapeIconView(act, sh).apply {
-                background = Ui.round(act, Ui.CARD, 10)
-                selectedShape = sh == this@EditorView.shape
-                setOnClickListener {
-                    this@EditorView.shape = sh
-                    crop.overlay.shape = sh
-                    icons.forEach { it.selectedShape = it.shape == sh }
-                }
-            }
-            icons.add(iv)
-            shapeRow.addView(iv, LinearLayout.LayoutParams(dp(52), dp(52)).apply { rightMargin = dp(8) })
-        }
-        col.addView(HorizontalScrollView(act).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(shapeRow)
-        }, Ui.lp(act, -1, -2, 6))
 
         // ---- sound
         col.addView(Ui.label(act, "Sound", 14f, Color.WHITE, bold = true), Ui.lp(act, -2, -2, 22))
@@ -460,10 +464,53 @@ class EditorView(
         val y = crop.ty
         val sh = shape
 
+        if (!remote) {
+            runEncode(uri, s, e, useFps, z, x, y, sh)
+            return
+        }
+        // Online video: fetch only the chosen part, then build the sticker from that small file.
+        status.text = "Getting the chosen part…"
+        crop.player.pause()
+        val clipFile = File(act.cacheDir, "online_clip.mp4")
+        try {
+            fetcher = ClipFetcher.start(act, uri, s, e, clipFile) { err ->
+                handler.post {
+                    fetcher = null
+                    if (released) return@post
+                    if (err != null) {
+                        encoding = false
+                        createBtn.isEnabled = true
+                        bar.visibility = View.GONE
+                        status.text = "Could not get the part: " + (err.message ?: err.javaClass.simpleName)
+                    } else {
+                        val len = VideoInfo.read(act, Uri.fromFile(clipFile))?.durationMs ?: (e - s)
+                        runEncode(Uri.fromFile(clipFile), 0L, min(len, e - s), useFps, z, x, y, sh)
+                    }
+                }
+            }
+            val poll = object : Runnable {
+                override fun run() {
+                    val t = fetcher ?: return
+                    if (released) return
+                    val pr = SoundExport.progress(t)
+                    if (pr >= 0) bar.progress = pr / 3
+                    handler.postDelayed(this, 300)
+                }
+            }
+            handler.postDelayed(poll, 300)
+        } catch (ex: Exception) {
+            encoding = false
+            createBtn.isEnabled = true
+            bar.visibility = View.GONE
+            status.text = "Failed: " + (ex.message ?: ex.javaClass.simpleName)
+        }
+    }
+
+    private fun runEncode(src: Uri, s: Long, e: Long, useFps: Int, z: Float, x: Float, y: Float, sh: Shape) {
         Thread {
             try {
                 val r = StickerEncoder.encode(
-                    act, uri, s, e, useFps, z, x, y, sh,
+                    act, src, s, e, useFps, z, x, y, sh,
                     progress = { msg, pct -> handler.post { status.text = msg; bar.progress = pct } },
                     cancelled = { cancelled }
                 )
@@ -626,9 +673,10 @@ class EditorView(
                 if (saved == null) {
                     soundStatus.text = "The clip was made but could not be saved to the gallery"
                 } else {
-                    soundStatus.text = "Saved to the gallery (Movies / Phoenicx)"
+                    soundStatus.text = "Saved to the gallery (Movies / Phoenicx).\nIn WhatsApp: open the sticker panel → Create sticker → pick this clip → the sound is kept."
                     soundResult.removeAllViews()
                     soundResult.addView(Ui.button(act, "Open WhatsApp") { host.openWhatsApp() }, Ui.lp(act, -1, dp(52), 0))
+                    soundResult.addView(Ui.button(act, "Share clip to WhatsApp", primary = false) { host.shareClip(saved) }, Ui.lp(act, -1, dp(48), 8))
                     soundResult.visibility = View.VISIBLE
                 }
             }
@@ -646,6 +694,7 @@ class EditorView(
         cancelled = true
         handler.removeCallbacksAndMessages(null)
         try { transformer?.cancel() } catch (_: Exception) {}
+        try { fetcher?.cancel() } catch (_: Exception) {}
         recorder.stop()
         audioPreview.stop()
         crop.player.releasePlayer()
