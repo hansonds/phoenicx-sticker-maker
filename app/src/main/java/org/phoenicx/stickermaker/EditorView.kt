@@ -216,9 +216,9 @@ class EditorView(
         for (sh in Shape.values()) {
             val iv = ShapeIconView(act, sh).apply {
                 background = Ui.round(act, Ui.CARD, 10)
-                selectedShape = sh == shape
+                selectedShape = sh == this@EditorView.shape
                 setOnClickListener {
-                    shape = sh
+                    this@EditorView.shape = sh
                     crop.overlay.shape = sh
                     icons.forEach { it.selectedShape = it.shape == sh }
                 }
