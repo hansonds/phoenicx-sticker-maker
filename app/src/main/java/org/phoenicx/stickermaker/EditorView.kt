@@ -11,6 +11,8 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
+import android.widget.Toast
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -21,19 +23,28 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
+import androidx.media3.transformer.Transformer
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
+
+/** What the editor needs from the activity that shows it. */
+interface EditorHost {
+    fun back()
+    fun saveSticker(file: File, emoji: String, thumb: Bitmap)
+    fun requestMic(cb: (Boolean) -> Unit)
+    fun pickAudio(cb: (Uri?) -> Unit)
+    fun openWhatsApp()
+}
 
 /**
  * The sticker editor: preview with pinch-zoom, frame shapes, zoomable timeline, export.
  */
 class EditorView(
     private val act: Activity,
+    private val host: EditorHost,
     private val uri: Uri,
-    private val info: VideoInfo,
-    private val onBack: () -> Unit,
-    private val onSave: (File, String, Bitmap) -> Unit
+    private val info: VideoInfo
 ) : ScrollView(act) {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -61,6 +72,27 @@ class EditorView(
     private lateinit var createBtn: Button
     private lateinit var emojiEdit: EditText
 
+    // sound
+    private enum class AudioMode { ORIGINAL, NONE, VOICE, FILE }
+    private var audioMode = AudioMode.ORIGINAL
+    private var keepOriginal = false
+    private var pickedAudio: Uri? = null
+    private val recorder = VoiceRecorder(act)
+    private val audioPreview = AudioPreview(act)
+    private var transformer: Transformer? = null
+    private var exporting = false
+    private lateinit var voiceBox: LinearLayout
+    private lateinit var fileBox: LinearLayout
+    private lateinit var keepBox: CheckBox
+    private lateinit var recBtn: Button
+    private lateinit var listenBtn: Button
+    private lateinit var voiceStatus: TextView
+    private lateinit var fileStatus: TextView
+    private lateinit var soundBtn: Button
+    private lateinit var soundStatus: TextView
+    private lateinit var soundBar: ProgressBar
+    private lateinit var soundResult: LinearLayout
+
     private fun dp(v: Int) = Ui.dp(act, v)
 
     private val tick = object : Runnable {
@@ -75,6 +107,8 @@ class EditorView(
                 } else if (p.playing) {
                     p.pause()
                 }
+                if (recorder.recording && recorder.elapsedMs() >= trimEnd - trimStart) stopRecording()
+                if (recorder.recording) voiceStatus.text = "Recording…  " + Ui.fmtTime(recorder.elapsedMs())
                 timeline.playhead = pos
                 timeline.invalidate()
                 timeLabel.text = Ui.fmtTime(pos) + " / " + Ui.fmtTime(info.durationMs)
@@ -100,7 +134,7 @@ class EditorView(
             gravity = Gravity.CENTER_VERTICAL
             addView(Ui.label(act, "←  Back", 15f, Ui.ACCENT, bold = true).apply {
                 setPadding(0, dp(4), dp(16), dp(4))
-                setOnClickListener { onBack() }
+                setOnClickListener { host.back() }
             })
             addView(Ui.label(act, "New sticker", 20f, bold = true))
         })
@@ -197,6 +231,84 @@ class EditorView(
             addView(shapeRow)
         }, Ui.lp(act, -1, -2, 6))
 
+        // ---- sound
+        col.addView(Ui.label(act, "Sound", 14f, Color.WHITE, bold = true), Ui.lp(act, -2, -2, 22))
+        col.addView(
+            Ui.label(act, "Used for the clip with sound (WhatsApp sound sticker). A normal animated sticker has no sound.", 12f, Ui.MUTED),
+            Ui.lp(act, -2, -2, 2)
+        )
+        val audioGroup = RadioGroup(act).apply { orientation = RadioGroup.VERTICAL }
+        fun rb(text: String, mode: AudioMode) = RadioButton(act).apply {
+            this.text = text
+            id = View.generateViewId()
+            tag = mode
+            setTextColor(Color.WHITE)
+            buttonTintList = ColorStateList.valueOf(Ui.ACCENT)
+        }
+        val rbs = listOf(
+            rb("Video's own sound", AudioMode.ORIGINAL),
+            rb("No sound", AudioMode.NONE),
+            rb("Record my voice", AudioMode.VOICE),
+            rb("Audio file from phone", AudioMode.FILE)
+        )
+        rbs.forEach { audioGroup.addView(it) }
+        audioGroup.check(rbs[0].id)
+        col.addView(audioGroup, Ui.lp(act, -1, -2, 4))
+
+        voiceBox = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        val voiceRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        recBtn = Ui.small(act, "●  Record") { toggleRecording() }
+        listenBtn = Ui.small(act, "▶  Listen") { toggleListen() }
+        voiceRow.addView(recBtn)
+        voiceRow.addView(listenBtn, Ui.lp(act, -2, -2).apply { leftMargin = dp(8) })
+        voiceBox.addView(voiceRow)
+        voiceStatus = Ui.label(act, "Tap Record, then speak while the video plays.", 12f, Ui.MUTED)
+        voiceBox.addView(voiceStatus, Ui.lp(act, -2, -2, 6))
+        col.addView(voiceBox, Ui.lp(act, -1, -2, 6))
+
+        fileBox = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        fileBox.addView(Ui.small(act, "Choose audio file…") {
+            host.pickAudio { u ->
+                if (u != null) {
+                    pickedAudio = u
+                    fileStatus.text = "Selected: " + (u.lastPathSegment ?: "audio")
+                }
+            }
+        })
+        fileStatus = Ui.label(act, "No file chosen. The first part of the file is used.", 12f, Ui.MUTED)
+        fileBox.addView(fileStatus, Ui.lp(act, -2, -2, 6))
+        col.addView(fileBox, Ui.lp(act, -1, -2, 6))
+
+        keepBox = CheckBox(act).apply {
+            text = "Also keep the video's own sound"
+            setTextColor(Color.WHITE)
+            buttonTintList = ColorStateList.valueOf(Ui.ACCENT)
+            visibility = View.GONE
+            setOnCheckedChangeListener { _, c ->
+                keepOriginal = c
+                updateVolume()
+            }
+        }
+        col.addView(keepBox, Ui.lp(act, -2, -2, 4))
+
+        audioGroup.setOnCheckedChangeListener { _, id ->
+            audioMode = rbs.first { it.id == id }.tag as AudioMode
+            if (audioMode != AudioMode.VOICE) stopRecording()
+            audioPreview.stop()
+            voiceBox.visibility = if (audioMode == AudioMode.VOICE) View.VISIBLE else View.GONE
+            fileBox.visibility = if (audioMode == AudioMode.FILE) View.VISIBLE else View.GONE
+            keepBox.visibility =
+                if (audioMode == AudioMode.VOICE || audioMode == AudioMode.FILE) View.VISIBLE else View.GONE
+            updateVolume()
+        }
+        updateVolume()
+
         // frame rate
         col.addView(Ui.label(act, "Frame rate (lower = smaller file)", 13f, Ui.MUTED), Ui.lp(act, -2, -2, 16))
         val fpsGroup = RadioGroup(act).apply { orientation = RadioGroup.HORIZONTAL }
@@ -245,6 +357,28 @@ class EditorView(
         col.addView(bar, Ui.lp(act, -1, -2, 8))
         col.addView(status, Ui.lp(act, -1, -2, 6))
         col.addView(resultBox, Ui.lp(act, -1, -2, 8))
+
+        // sound clip export
+        col.addView(Ui.label(act, "Clip with sound for WhatsApp", 14f, Color.WHITE, bold = true), Ui.lp(act, -2, -2, 28))
+        col.addView(
+            Ui.label(act, "Saves a short square video with your sound to the gallery. In WhatsApp: sticker button → Create new sticker → pick this video → keep the audio.", 12f, Ui.MUTED),
+            Ui.lp(act, -2, -2, 2)
+        )
+        soundBtn = Ui.button(act, "Make clip with sound") { makeSoundClip() }
+        col.addView(soundBtn, Ui.lp(act, -1, dp(52), 10))
+        soundBar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            visibility = View.GONE
+            progressTintList = ColorStateList.valueOf(Ui.ACCENT)
+        }
+        col.addView(soundBar, Ui.lp(act, -1, -2, 8))
+        soundStatus = Ui.label(act, "", 13f, Ui.MUTED).apply { gravity = Gravity.CENTER }
+        col.addView(soundStatus, Ui.lp(act, -1, -2, 6))
+        soundResult = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        col.addView(soundResult, Ui.lp(act, -1, -2, 8))
 
         addView(col)
         handler.post(tick)
@@ -363,13 +497,142 @@ class EditorView(
         }, LinearLayout.LayoutParams(size, size))
 
         resultBox.addView(Ui.button(act, "Save to pack") {
-            onSave(r.file, Ui.cleanEmoji(emojiEdit.text.toString()), r.thumb)
+            host.saveSticker(r.file, Ui.cleanEmoji(emojiEdit.text.toString()), r.thumb)
         }, Ui.lp(act, -1, dp(52), 12))
         resultBox.addView(Ui.button(act, "Discard", primary = false) {
             resultBox.removeAllViews()
             resultBox.visibility = View.GONE
         }, Ui.lp(act, -1, dp(48), 8))
         resultBox.visibility = View.VISIBLE
+    }
+
+    // ----------------------------------------------------------------- sound
+
+    private fun updateVolume() {
+        val on = audioMode == AudioMode.ORIGINAL ||
+            ((audioMode == AudioMode.VOICE || audioMode == AudioMode.FILE) && keepOriginal)
+        crop.player.volume = if (on && !recorder.recording) 1f else 0f
+    }
+
+    private fun toggleRecording() {
+        if (recorder.recording) {
+            stopRecording()
+            return
+        }
+        host.requestMic { ok ->
+            if (!ok) {
+                Toast.makeText(act, "Microphone permission is needed to record", Toast.LENGTH_LONG).show()
+            } else {
+                audioPreview.stop()
+                userPlaying = true
+                playBtn.text = "⏸  Pause"
+                crop.player.seek(trimStart)
+                if (recorder.start()) {
+                    recBtn.text = "■  Stop"
+                    updateVolume()
+                } else {
+                    voiceStatus.text = "Could not start the microphone"
+                }
+            }
+        }
+    }
+
+    private fun stopRecording() {
+        if (!recorder.recording) return
+        recorder.stop()
+        recBtn.text = "●  Record"
+        voiceStatus.text = if (recorder.hasRecording) "Recorded  " + Ui.fmtTime(recorder.lengthMs) + "  (tap Record to redo)"
+        else "Nothing recorded. Try again."
+        updateVolume()
+    }
+
+    private fun toggleListen() {
+        if (audioPreview.playing) {
+            audioPreview.stop()
+            listenBtn.text = "▶  Listen"
+            return
+        }
+        val u = extraAudio() ?: return
+        listenBtn.text = "■  Stop"
+        audioPreview.play(u) { handler.post { listenBtn.text = "▶  Listen" } }
+    }
+
+    private fun extraAudio(): Uri? = when (audioMode) {
+        AudioMode.VOICE -> if (recorder.hasRecording) Uri.fromFile(recorder.file) else null
+        AudioMode.FILE -> pickedAudio
+        else -> null
+    }
+
+    private fun makeSoundClip() {
+        if (exporting) return
+        if (recorder.recording) stopRecording()
+        val extra = extraAudio()
+        if (audioMode == AudioMode.VOICE && extra == null) {
+            Toast.makeText(act, "Record your voice first", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (audioMode == AudioMode.FILE && extra == null) {
+            Toast.makeText(act, "Choose an audio file first", Toast.LENGTH_LONG).show()
+            return
+        }
+        exporting = true
+        soundBtn.isEnabled = false
+        soundResult.removeAllViews()
+        soundResult.visibility = View.GONE
+        soundBar.visibility = View.VISIBLE
+        soundBar.progress = 0
+        soundStatus.text = "Making the clip…"
+        crop.player.pause()
+        audioPreview.stop()
+
+        val keep = audioMode == AudioMode.ORIGINAL ||
+            ((audioMode == AudioMode.VOICE || audioMode == AudioMode.FILE) && keepOriginal)
+        val params = SoundExport.Params(
+            uri, trimStart, trimEnd, crop.zoom, crop.tx, crop.ty, shape, keep, extra
+        )
+        val out = File(act.cacheDir, "sound_clip.mp4")
+        try {
+            val t = SoundExport.start(act, params, out) { err ->
+                handler.post { finishSoundClip(err, out) }
+            }
+            transformer = t
+            val poll = object : Runnable {
+                override fun run() {
+                    if (!exporting || released) return
+                    val pr = SoundExport.progress(t)
+                    if (pr >= 0) soundBar.progress = pr
+                    handler.postDelayed(this, 300)
+                }
+            }
+            handler.postDelayed(poll, 300)
+        } catch (e: Exception) {
+            finishSoundClip(e, out)
+        }
+    }
+
+    private fun finishSoundClip(err: Throwable?, out: File) {
+        exporting = false
+        transformer = null
+        soundBtn.isEnabled = true
+        soundBar.visibility = View.GONE
+        if (err != null) {
+            soundStatus.text = "Failed: " + (err.message ?: err.javaClass.simpleName)
+            return
+        }
+        Thread {
+            val saved = try { SoundExport.saveToGallery(act, out) } catch (e: Exception) { null }
+            handler.post {
+                if (released) return@post
+                if (saved == null) {
+                    soundStatus.text = "The clip was made but could not be saved to the gallery"
+                } else {
+                    soundStatus.text = "Saved to the gallery (Movies / Phoenicx)"
+                    soundResult.removeAllViews()
+                    soundResult.addView(Ui.button(act, "Open WhatsApp") { host.openWhatsApp() }, Ui.lp(act, -1, dp(52), 0))
+                    soundResult.visibility = View.VISIBLE
+                }
+            }
+        }.start()
     }
 
     // ------------------------------------------------------------- lifecycle
@@ -382,6 +645,9 @@ class EditorView(
         released = true
         cancelled = true
         handler.removeCallbacksAndMessages(null)
+        try { transformer?.cancel() } catch (_: Exception) {}
+        recorder.stop()
+        audioPreview.stop()
         crop.player.releasePlayer()
     }
 }

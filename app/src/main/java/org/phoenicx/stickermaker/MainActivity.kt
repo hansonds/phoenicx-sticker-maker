@@ -6,6 +6,9 @@ import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.Manifest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -28,6 +31,8 @@ class MainActivity : Activity() {
     private var editor: EditorView? = null
     private var nameEdit: EditText? = null
     private var downloading = false
+    private var pendingMic: ((Boolean) -> Unit)? = null
+    private var pendingAudio: ((Uri?) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,7 +76,7 @@ class MainActivity : Activity() {
         val col = column()
         col.addView(Ui.label(this, "Phoenicx Sticker Maker", 24f, bold = true))
         col.addView(
-            Ui.label(this, "Turn video clips into animated WhatsApp stickers", 14f, Ui.MUTED),
+            Ui.label(this, "Animated stickers and sound-sticker clips for WhatsApp", 14f, Ui.MUTED),
             lp(-2, -2, 2)
         )
 
@@ -300,15 +305,49 @@ class MainActivity : Activity() {
             showHome()
             return
         }
-        val ev = EditorView(
-            this, uri, info,
-            onBack = { showHome() },
-            onSave = { file, emoji, thumb ->
+        val host = object : EditorHost {
+            override fun back() {
+                showHome()
+            }
+
+            override fun saveSticker(file: File, emoji: String, thumb: Bitmap) {
                 store.add(file, emoji, thumb)
                 toast("Sticker added")
                 showHome()
             }
-        )
+
+            override fun requestMic(cb: (Boolean) -> Unit) {
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    cb(true)
+                } else {
+                    pendingMic = cb
+                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
+                }
+            }
+
+            override fun pickAudio(cb: (Uri?) -> Unit) {
+                pendingAudio = cb
+                startActivityForResult(
+                    Intent(Intent.ACTION_GET_CONTENT).apply {
+                        type = "audio/*"
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                    },
+                    REQ_AUDIO
+                )
+            }
+
+            override fun openWhatsApp() {
+                for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+                    val i = packageManager.getLaunchIntentForPackage(pkg)
+                    if (i != null) {
+                        startActivity(i)
+                        return
+                    }
+                }
+                toast("WhatsApp was not found")
+            }
+        }
+        val ev = EditorView(this, host, uri, info)
         editor = ev
         setContentView(ev)
     }
@@ -342,6 +381,11 @@ class MainActivity : Activity() {
                 val uri = data?.data
                 if (resultCode == RESULT_OK && uri != null) openVideo(uri)
             }
+            REQ_AUDIO -> {
+                val cb = pendingAudio
+                pendingAudio = null
+                cb?.invoke(if (resultCode == RESULT_OK) data?.data else null)
+            }
             REQ_WA -> {
                 if (resultCode == RESULT_CANCELED && data != null) {
                     val err = data.getStringExtra("validation_error")
@@ -354,6 +398,17 @@ class MainActivity : Activity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_MIC) {
+            val cb = pendingMic
+            pendingMic = null
+            cb?.invoke(grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)
         }
     }
 
@@ -384,6 +439,8 @@ class MainActivity : Activity() {
     companion object {
         private const val REQ_PICK = 101
         private const val REQ_WA = 200
+        private const val REQ_AUDIO = 102
+        private const val REQ_MIC = 300
         private val URL_REGEX = Regex("https?://\\S+")
     }
 }

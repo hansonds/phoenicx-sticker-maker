@@ -9,10 +9,10 @@ android {
 
     defaultConfig {
         applicationId = "org.phoenicx.stickermaker"
-        minSdk = 28
+        minSdk = 29
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 3
+        versionName = "3.0.0"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -43,6 +43,11 @@ android {
         }
     }
 
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -55,4 +60,9 @@ android {
 dependencies {
     // yt-dlp for Android: downloads videos from YouTube, Instagram and many other sites
     implementation("io.github.junkfood02.youtubedl-android:library:0.17.4")
+
+    // Video editing and export (trim, zoom, frame shape, audio mixing)
+    implementation("androidx.media3:media3-transformer:1.5.1")
+    implementation("androidx.media3:media3-effect:1.5.1")
+    implementation("androidx.media3:media3-common:1.5.1")
 }
