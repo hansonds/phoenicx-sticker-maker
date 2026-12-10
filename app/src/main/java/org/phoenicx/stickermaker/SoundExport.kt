@@ -121,6 +121,7 @@ object SoundExport {
         val composition = Composition.Builder(sequences).build()
 
         val transformer = Transformer.Builder(ctx)
+            .apply { if (RemoteMedia.isRemote(p.videoUri)) setAssetLoaderFactory(RemoteMedia.assetLoaderFactory(ctx)) }
             .setVideoMimeType(MimeTypes.VIDEO_H264)
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
             .addListener(object : Transformer.Listener {

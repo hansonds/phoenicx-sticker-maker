@@ -151,6 +151,7 @@ class EditorView(
             crop.player.seek(trimStart)
             if (userPlaying) crop.player.play()
         }
+        crop.player.onError = { msg -> handler.post { Toast.makeText(act, "Can't play: $msg", Toast.LENGTH_LONG).show() } }
         crop.player.load(uri)
 
         col.addView(Ui.label(act, "Pinch to zoom, drag to move the video inside the frame.", 12f, Ui.MUTED), Ui.lp(act, -2, -2, 6))
@@ -419,7 +420,7 @@ class EditorView(
         Thread {
             val mmr = MediaMetadataRetriever()
             try {
-                mmr.setDataSource(act, uri)
+                if (remote) mmr.setDataSource(uri.toString(), RemoteMedia.headers) else mmr.setDataSource(act, uri)
                 val out = ArrayList<Pair<Long, Bitmap>>()
                 for (i in 0 until n) {
                     if (gen != thumbGen || released) return@Thread

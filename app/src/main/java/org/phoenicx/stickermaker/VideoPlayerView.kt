@@ -11,6 +11,23 @@ import android.view.TextureView
 /** Basic facts about a video. Width/height are as displayed (rotation applied). */
 class VideoInfo(val durationMs: Long, val width: Int, val height: Int) {
     companion object {
+        fun readRemote(uri: Uri, headers: Map<String, String>): VideoInfo? {
+            val m = MediaMetadataRetriever()
+            return try {
+                m.setDataSource(uri.toString(), headers)
+                val dur = m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                var w = m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                var h = m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                val rot = m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                if (rot == 90 || rot == 270) { val t = w; w = h; h = t }
+                if (dur < 300 || w <= 0 || h <= 0) null else VideoInfo(dur, w, h)
+            } catch (e: Exception) {
+                null
+            } finally {
+                try { m.release() } catch (_: Exception) {}
+            }
+        }
+
         fun read(ctx: Context, uri: Uri): VideoInfo? {
             val m = MediaMetadataRetriever()
             return try {
@@ -56,6 +73,8 @@ class VideoPlayerView(ctx: Context) : TextureView(ctx), TextureView.SurfaceTextu
         surfaceTextureListener = this
     }
 
+    var onError: ((String) -> Unit)? = null
+
     fun load(u: Uri) {
         uri = u
         if (isAvailable) open()
@@ -69,17 +88,18 @@ class VideoPlayerView(ctx: Context) : TextureView(ctx), TextureView.SurfaceTextu
         try {
             val s = Surface(st)
             surface = s
-            p.setDataSource(context, u)
+            if (RemoteMedia.isRemote(u)) p.setDataSource(context, u, RemoteMedia.headers) else p.setDataSource(context, u)
             p.setSurface(s)
             p.setOnPreparedListener {
                 prepared = true
                 try { it.setVolume(volume, volume) } catch (_: Exception) {}
                 onPrepared?.invoke()
             }
-            p.setOnErrorListener { _, _, _ -> true }
+            p.setOnErrorListener { _, what, extra -> onError?.invoke("Player error $what/$extra"); true }
             p.prepareAsync()
             mp = p
         } catch (e: Exception) {
+            onError?.invoke(e.message ?: e.javaClass.simpleName)
             try { p.release() } catch (_: Exception) {}
         }
     }

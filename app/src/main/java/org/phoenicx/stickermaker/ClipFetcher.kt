@@ -29,6 +29,7 @@ object ClipFetcher {
         val item = MediaItem.Builder().setUri(url).setClippingConfiguration(clip).build()
         val edited = EditedMediaItem.Builder(item).setRemoveAudio(true).build()
         val t = Transformer.Builder(ctx)
+            .setAssetLoaderFactory(RemoteMedia.assetLoaderFactory(ctx))
             .setVideoMimeType(MimeTypes.VIDEO_H264)
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: androidx.media3.transformer.Composition, exportResult: ExportResult) {

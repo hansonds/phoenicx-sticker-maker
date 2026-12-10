@@ -269,7 +269,10 @@ class MainActivity : Activity() {
                 val stream = LinkDownloader.resolve(this, url) { line ->
                     runOnUiThread { if (downloading) status.text = line }
                 }
-                val info = VideoInfo.read(this, Uri.parse(stream))
+                RemoteMedia.headers = stream.headers
+                var info: VideoInfo? = if (stream.width > 0 && stream.height > 0 && stream.durationMs >= 300)
+                    VideoInfo(stream.durationMs, stream.width, stream.height) else null
+                if (info == null) info = VideoInfo.readRemote(Uri.parse(stream.url), stream.headers)
                 runOnUiThread {
                     if (downloading) {
                         downloading = false
@@ -277,7 +280,7 @@ class MainActivity : Activity() {
                             showHome()
                             toast("Could not play this video")
                         } else {
-                            openVideo(Uri.parse(stream), info)
+                            openVideo(Uri.parse(stream.url), info)
                         }
                     }
                 }
