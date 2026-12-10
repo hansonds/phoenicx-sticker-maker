@@ -31,7 +31,7 @@ object RemoteMedia {
 }
 
 fun RemoteMedia.assetLoaderFactory(ctx: Context): androidx.media3.transformer.AssetLoader.Factory =
-    androidx.media3.transformer.DefaultAssetLoaderFactory(
+    androidx.media3.transformer.ExoPlayerAssetLoader.Factory(
         ctx.applicationContext,
         androidx.media3.transformer.DefaultDecoderFactory.Builder(ctx.applicationContext).build(),
         androidx.media3.common.util.Clock.DEFAULT,
