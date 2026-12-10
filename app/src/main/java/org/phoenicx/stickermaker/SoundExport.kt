@@ -97,13 +97,25 @@ object SoundExport {
             effects.add(OverlayEffect(ImmutableList.of(overlay)))
         }
 
+        // Online videos may have their sound as a separate stream
+        val remote = RemoteMedia.isRemote(p.videoUri)
+        val separateAudio = if (remote) RemoteMedia.audioUrl else null
         val videoEdited = EditedMediaItem.Builder(videoItem)
-            .setRemoveAudio(!p.keepOriginal)
+            .setRemoveAudio(!p.keepOriginal || separateAudio != null)
             .setEffects(Effects(emptyList(), effects))
             .build()
 
         val sequences = ArrayList<EditedMediaItemSequence>()
         sequences.add(EditedMediaItemSequence.Builder(videoEdited).build())
+
+        if (p.keepOriginal && separateAudio != null) {
+            val origItem = MediaItem.Builder()
+                .setUri(separateAudio)
+                .setClippingConfiguration(clip)
+                .build()
+            val origEdited = EditedMediaItem.Builder(origItem).setRemoveVideo(true).build()
+            sequences.add(EditedMediaItemSequence.Builder(origEdited).build())
+        }
 
         if (p.extraAudio != null) {
             val audioClip = MediaItem.ClippingConfiguration.Builder()
@@ -121,7 +133,7 @@ object SoundExport {
         val composition = Composition.Builder(sequences).build()
 
         val transformer = Transformer.Builder(ctx)
-            .apply { if (RemoteMedia.isRemote(p.videoUri)) setAssetLoaderFactory(RemoteMedia.assetLoaderFactory(ctx)) }
+            .apply { if (remote) setAssetLoaderFactory(RemoteMedia.assetLoaderFactory(ctx)) }
             .setVideoMimeType(MimeTypes.VIDEO_H264)
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
             .addListener(object : Transformer.Listener {

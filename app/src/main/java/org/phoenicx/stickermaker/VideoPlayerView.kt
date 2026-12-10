@@ -3,10 +3,13 @@ package org.phoenicx.stickermaker
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.media.MediaMetadataRetriever
-import android.media.MediaPlayer
 import android.net.Uri
 import android.view.Surface
 import android.view.TextureView
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 
 /** Basic facts about a video. Width/height are as displayed (rotation applied). */
 class VideoInfo(val durationMs: Long, val width: Int, val height: Int) {
@@ -51,29 +54,29 @@ class VideoInfo(val durationMs: Long, val width: Int, val height: Int) {
 
 /**
  * A video surface that can be scaled and moved like any other view
- * (TextureView + MediaPlayer).
+ * (TextureView + ExoPlayer). Online videos with a separate sound stream
+ * are played with picture and sound together.
  */
 class VideoPlayerView(ctx: Context) : TextureView(ctx), TextureView.SurfaceTextureListener {
 
-    private var mp: MediaPlayer? = null
+    private var player: ExoPlayer? = null
     private var surface: Surface? = null
     private var uri: Uri? = null
 
     var prepared = false
         private set
     var onPrepared: (() -> Unit)? = null
+    var onError: ((String) -> Unit)? = null
 
-    var volume: Float = 0f
+    var volume: Float = 1f
         set(v) {
             field = v
-            try { mp?.setVolume(v, v) } catch (_: Exception) {}
+            try { player?.volume = v } catch (_: Exception) {}
         }
 
     init {
         surfaceTextureListener = this
     }
-
-    var onError: ((String) -> Unit)? = null
 
     fun load(u: Uri) {
         uri = u
@@ -84,51 +87,60 @@ class VideoPlayerView(ctx: Context) : TextureView(ctx), TextureView.SurfaceTextu
         releasePlayer()
         val u = uri ?: return
         val st = surfaceTexture ?: return
-        val p = MediaPlayer()
         try {
             val s = Surface(st)
             surface = s
-            if (RemoteMedia.isRemote(u)) p.setDataSource(context, u, RemoteMedia.headers) else p.setDataSource(context, u)
-            p.setSurface(s)
-            p.setOnPreparedListener {
-                prepared = true
-                try { it.setVolume(volume, volume) } catch (_: Exception) {}
-                onPrepared?.invoke()
-            }
-            p.setOnErrorListener { _, what, extra -> onError?.invoke("Player error $what/$extra"); true }
-            p.prepareAsync()
-            mp = p
+            val p = ExoPlayer.Builder(context).build()
+            p.setVideoSurface(s)
+            p.volume = volume
+            p.repeatMode = Player.REPEAT_MODE_OFF
+            p.setSeekParameters(SeekParameters.EXACT)
+            p.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Player.STATE_READY && !prepared) {
+                        prepared = true
+                        onPrepared?.invoke()
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    onError?.invoke(error.errorCodeName + (error.message?.let { ": $it" } ?: ""))
+                }
+            })
+            p.setMediaSource(RemoteMedia.playerSource(context, u))
+            p.prepare()
+            player = p
         } catch (e: Exception) {
             onError?.invoke(e.message ?: e.javaClass.simpleName)
-            try { p.release() } catch (_: Exception) {}
         }
     }
 
     fun releasePlayer() {
         prepared = false
-        try { mp?.release() } catch (_: Exception) {}
-        mp = null
+        try { player?.release() } catch (_: Exception) {}
+        player = null
         try { surface?.release() } catch (_: Exception) {}
         surface = null
     }
 
     fun position(): Int = if (prepared) {
-        try { mp?.currentPosition ?: 0 } catch (_: Exception) { 0 }
+        try { (player?.currentPosition ?: 0L).toInt() } catch (_: Exception) { 0 }
     } else 0
 
+    /** True while playback is wanted (also while it is still loading). */
     val playing: Boolean
-        get() = prepared && try { mp?.isPlaying == true } catch (_: Exception) { false }
+        get() = prepared && try { player?.playWhenReady == true } catch (_: Exception) { false }
 
     fun seek(ms: Long) {
-        if (prepared) try { mp?.seekTo(ms, MediaPlayer.SEEK_CLOSEST) } catch (_: Exception) {}
+        if (prepared) try { player?.seekTo(ms) } catch (_: Exception) {}
     }
 
     fun play() {
-        if (prepared) try { mp?.start() } catch (_: Exception) {}
+        if (prepared) try { player?.play() } catch (_: Exception) {}
     }
 
     fun pause() {
-        if (prepared) try { mp?.pause() } catch (_: Exception) {}
+        if (prepared) try { player?.pause() } catch (_: Exception) {}
     }
 
     override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {

@@ -55,15 +55,27 @@ class MainActivity : Activity() {
 
     private fun column(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(20), dp(16), dp(24))
+        setPadding(dp(18), dp(18), dp(18), dp(28))
     }
 
     private fun page(content: View) {
         setContentView(ScrollView(this).apply {
             setBackgroundColor(Ui.BG)
             isFillViewport = true
+            isVerticalScrollBarEnabled = false
             addView(content)
         })
+    }
+
+    private fun logo(sizeDp: Int) = ImageView(this).apply {
+        setImageResource(R.drawable.logo)
+        layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+    }
+
+    private fun versionName(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+    } catch (_: Exception) {
+        ""
     }
 
     // ------------------------------------------------------------------- home
@@ -74,48 +86,106 @@ class MainActivity : Activity() {
         store.load()
 
         val col = column()
-        col.addView(Ui.label(this, "Phoenicx Sticker Maker", 24f, bold = true))
-        col.addView(
-            Ui.label(this, "Animated stickers and sound-sticker clips for WhatsApp", 14f, Ui.MUTED),
-            lp(-2, -2, 2)
-        )
 
-        col.addView(Ui.label(this, "Pack name", 13f, Ui.MUTED), lp(-2, -2, 20))
+        // header
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(logo(46))
+        val names = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+        }
+        names.addView(Ui.title(this, "Phoenicx", 21f))
+        names.addView(Ui.label(this, "Sticker Maker", 13f, Ui.MUTED))
+        header.addView(names, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(Ui.label(this, "v" + versionName(), 11.5f, Ui.MUTED).apply {
+            background = Ui.round(this@MainActivity, Ui.SURFACE2, 12)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+        })
+        col.addView(header, lp(-1, -2, 4))
+
+        // hero
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.gradient(this@MainActivity, 24, Ui.ACCENT, android.graphics.Color.parseColor("#B04BFF"), Ui.FIRE)
+            setPadding(dp(20), dp(20), dp(20), dp(20))
+        }
+        hero.addView(Ui.title(this, "Create a sticker", 22f).apply { setTextColor(android.graphics.Color.WHITE) })
+        hero.addView(
+            Ui.label(this, "Cut any video, put it in a frame, add your own voice, then send it to WhatsApp.", 13.5f,
+                android.graphics.Color.parseColor("#E6FFFFFF")),
+            lp(-1, -2, 6)
+        )
+        val tiles = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        tiles.addView(tile(R.drawable.ic_video, "Phone video", "From gallery") {
+            if (checkRoom()) {
+                saveName()
+                startActivityForResult(
+                    Intent(Intent.ACTION_GET_CONTENT).apply {
+                        type = "video/*"
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                    },
+                    REQ_PICK
+                )
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        tiles.addView(tile(R.drawable.ic_link, "Paste a link", "YouTube · Instagram") {
+            if (checkRoom()) {
+                saveName()
+                promptLink()
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(10) })
+        hero.addView(tiles, lp(-1, -2, 18))
+        col.addView(hero, lp(-1, -2, 20))
+
+        // pack
+        val packHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        packHead.addView(Ui.title(this, "My sticker pack", 17f), LinearLayout.LayoutParams(0, -2, 1f))
+        packHead.addView(Ui.label(this, "${store.stickers.size} / ${PackStore.MAX}", 12f, Ui.TEXT).apply {
+            typeface = Ui.MEDIUM
+            background = Ui.round(this@MainActivity, Ui.ACCENT_SOFT, 12)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+        })
+        col.addView(packHead, lp(-1, -2, 26))
+
+        val pack = Ui.card(this)
+        pack.addView(Ui.label(this, "Pack name", 12f, Ui.MUTED))
         val ne = EditText(this).apply {
             setText(store.name)
-            setTextColor(android.graphics.Color.WHITE)
+            setTextColor(Ui.TEXT)
+            textSize = 15f
             setSingleLine()
             filters = arrayOf(InputFilter.LengthFilter(40))
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = Ui.round(this@MainActivity, Ui.CARD, 10)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = Ui.round(this@MainActivity, Ui.SURFACE2, 12, Ui.STROKE)
         }
         nameEdit = ne
-        col.addView(ne, lp(-1, -2, 4))
-
-        col.addView(
-            Ui.label(this, "Stickers  ${store.stickers.size} / ${PackStore.MAX}", 13f, Ui.MUTED),
-            lp(-2, -2, 20)
-        )
+        pack.addView(ne, lp(-1, -2, 6))
 
         if (store.stickers.isEmpty()) {
-            col.addView(
-                Ui.label(this, "No stickers yet. Add a video to make your first one.", 14f, Ui.MUTED).apply {
+            pack.addView(
+                Ui.label(this, "No stickers yet.\nMake one from a video above.", 13.5f, Ui.MUTED).apply {
                     gravity = Gravity.CENTER
-                    setPadding(dp(8), dp(28), dp(8), dp(28))
-                    background = Ui.round(this@MainActivity, Ui.CARD, 12)
+                    setPadding(dp(8), dp(26), dp(8), dp(26))
+                    background = Ui.round(this@MainActivity, Ui.SURFACE2, 14)
                 },
-                lp(-1, -2, 6)
+                lp(-1, -2, 14)
             )
         } else {
-            val cell = (resources.displayMetrics.widthPixels - dp(32) - dp(16)) / 3
+            val cell = (resources.displayMetrics.widthPixels - dp(36) - dp(32) - dp(16)) / 3
             var row: LinearLayout? = null
             for ((i, s) in store.stickers.withIndex()) {
                 if (i % 3 == 0) {
                     row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                    col.addView(row, lp(-1, -2, if (i == 0) 6 else 8))
+                    pack.addView(row, lp(-1, -2, if (i == 0) 14 else 8))
                 }
                 val iv = ImageView(this).apply {
-                    background = Ui.round(this@MainActivity, Ui.CARD, 12)
+                    background = Ui.round(this@MainActivity, Ui.SURFACE2, 14)
                     setPadding(dp(6), dp(6), dp(6), dp(6))
                     scaleType = ImageView.ScaleType.FIT_CENTER
                     setImageDrawable(Ui.animated(File(store.dir, s.file)))
@@ -136,40 +206,49 @@ class MainActivity : Activity() {
             }
         }
 
-        col.addView(Ui.button(this, "+  Video from phone") {
-            if (checkRoom()) {
-                saveName()
-                startActivityForResult(
-                    Intent(Intent.ACTION_GET_CONTENT).apply {
-                        type = "video/*"
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                    },
-                    REQ_PICK
-                )
-            }
-        }, lp(-1, dp(52), 20))
-
-        col.addView(Ui.button(this, "+  Video from link (YouTube, Instagram…)") {
-            if (checkRoom()) {
-                saveName()
-                promptLink()
-            }
-        }, lp(-1, dp(52), 10))
-
-        col.addView(Ui.button(this, "Add pack to WhatsApp", primary = false) { addToWhatsApp() }, lp(-1, dp(52), 10))
-        col.addView(
+        val addBtn = Ui.action(this, "Add pack to WhatsApp", R.drawable.ic_send, 2) { addToWhatsApp() }
+        if (!store.isReady()) addBtn.alpha = 0.55f
+        pack.addView(addBtn, lp(-1, dp(52), 16))
+        pack.addView(
             Ui.label(
                 this,
-                if (store.stickers.size >= PackStore.MIN) "Opens WhatsApp so you can confirm the pack."
-                else "WhatsApp needs at least ${PackStore.MIN} stickers in a pack.",
+                if (store.isReady()) "Tap a sticker to delete it. WhatsApp asks you to confirm the pack."
+                else "WhatsApp needs at least ${PackStore.MIN} stickers in a pack. Tap a sticker to delete it.",
                 12f, Ui.MUTED
             ).apply { gravity = Gravity.CENTER },
             lp(-1, -2, 8)
         )
+        col.addView(pack, lp(-1, -2, 10))
+
+        // sound sticker guide
+        col.addView(Ui.title(this, "Sound stickers", 17f), lp(-1, -2, 26))
+        val guide = Ui.card(this)
+        val steps = listOf(
+            "Open a video and pick the part",
+            "Choose the sound: the video's own, your voice or an audio file",
+            "Export → Make sound sticker clip (saved to the gallery)",
+            "In WhatsApp: sticker button → Create → pick the clip → keep the sound"
+        )
+        for ((i, st) in steps.withIndex()) {
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            r.addView(Ui.label(this, "${i + 1}", 12f, Ui.TEXT).apply {
+                typeface = Ui.MEDIUM
+                gravity = Gravity.CENTER
+                background = Ui.circle(Ui.ACCENT_SOFT)
+            }, LinearLayout.LayoutParams(dp(26), dp(26)))
+            r.addView(Ui.label(this, st, 13f, Ui.TEXT).apply { setPadding(dp(12), 0, 0, 0) },
+                LinearLayout.LayoutParams(0, -2, 1f))
+            guide.addView(r, lp(-1, -2, if (i == 0) 0 else 10))
+        }
+        col.addView(guide, lp(-1, -2, 10))
 
         col.addView(
-            Ui.label(this, "Phoenicx  ·  phoenicx.org", 12f, Ui.MUTED).apply {
+            Ui.label(this, "Made by Phoenicx  ·  phoenicx.org", 12f, Ui.MUTED).apply {
                 gravity = Gravity.CENTER
+                setPadding(0, dp(8), 0, dp(8))
                 setOnClickListener {
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://phoenicx.org")))
@@ -177,9 +256,23 @@ class MainActivity : Activity() {
                     }
                 }
             },
-            lp(-1, -2, 28)
+            lp(-1, -2, 22)
         )
         page(col)
+    }
+
+    private fun tile(icon: Int, title: String, sub: String, onClick: () -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = Ui.pressable(
+            this@MainActivity,
+            Ui.round(this@MainActivity, android.graphics.Color.parseColor("#33FFFFFF"), 16), 16
+        )
+        isClickable = true
+        setPadding(dp(14), dp(14), dp(14), dp(14))
+        addView(Ui.icon(this@MainActivity, icon, 26, android.graphics.Color.WHITE))
+        addView(Ui.label(this@MainActivity, title, 15f, android.graphics.Color.WHITE).apply { typeface = Ui.MEDIUM }, lp(-2, -2, 10))
+        addView(Ui.label(this@MainActivity, sub, 11.5f, android.graphics.Color.parseColor("#CCFFFFFF")), lp(-2, -2, 2))
+        setOnClickListener { onClick() }
     }
 
     private fun checkRoom(): Boolean {
@@ -240,7 +333,7 @@ class MainActivity : Activity() {
             .setTitle("Paste a video link")
             .setMessage("YouTube, Instagram and many other sites work. Only use videos you are allowed to use.")
             .setView(input)
-            .setPositiveButton("Download") { _, _ ->
+            .setPositiveButton("Open") { _, _ ->
                 val m = URL_REGEX.find(input.text.toString())
                 if (m != null) startDownload(m.value) else toast("That doesn't look like a link")
             }
@@ -250,18 +343,33 @@ class MainActivity : Activity() {
 
     private fun startDownload(url: String) {
         downloading = true
-        val col = column()
-        col.addView(Ui.label(this, "Opening link…", 20f, bold = true))
-        col.addView(Ui.label(this, url, 12f, Ui.MUTED), lp(-2, -2, 6))
-        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true }
-        col.addView(bar, lp(-1, -2, 24))
-        val status: TextView = Ui.label(this, "Starting… the first time can take a little longer", 13f, Ui.MUTED)
-        col.addView(status, lp(-2, -2, 8))
-        col.addView(Ui.button(this, "Cancel", primary = false) {
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(28), dp(90), dp(28), dp(28))
+        }
+        col.addView(logo(84))
+        col.addView(Ui.title(this, "Opening the video", 20f).apply { gravity = Gravity.CENTER }, lp(-2, -2, 22))
+        col.addView(Ui.label(this, url, 12f, Ui.MUTED).apply {
+            gravity = Gravity.CENTER
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, lp(-1, -2, 6))
+        col.addView(ProgressBar(this).apply {
+            isIndeterminate = true
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(Ui.ACCENT)
+        }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { topMargin = dp(28) })
+        val status: TextView = Ui.label(this, "Starting… the first time can take a little longer", 13f, Ui.MUTED).apply {
+            gravity = Gravity.CENTER
+        }
+        col.addView(status, lp(-1, -2, 16))
+        col.addView(Ui.label(this, "Nothing is downloaded now. Only the part you choose is fetched when you export.",
+            12f, Ui.MUTED).apply { gravity = Gravity.CENTER }, lp(-1, -2, 10))
+        col.addView(Ui.action(this, "Cancel", 0, 1) {
             downloading = false
             LinkDownloader.cancel()
             showHome()
-        }, lp(-1, dp(48), 24))
+        }, lp(-1, dp(48), 30))
         page(col)
 
         Thread {
@@ -270,6 +378,7 @@ class MainActivity : Activity() {
                     runOnUiThread { if (downloading) status.text = line }
                 }
                 RemoteMedia.headers = stream.headers
+                RemoteMedia.audioUrl = stream.audioUrl
                 var info: VideoInfo? = if (stream.width > 0 && stream.height > 0 && stream.durationMs >= 300)
                     VideoInfo(stream.durationMs, stream.width, stream.height) else null
                 if (info == null) info = VideoInfo.readRemote(Uri.parse(stream.url), stream.headers)
@@ -303,6 +412,10 @@ class MainActivity : Activity() {
     // ----------------------------------------------------------------- editor
 
     private fun openVideo(uri: Uri, known: VideoInfo? = null) {
+        if (!RemoteMedia.isRemote(uri)) {
+            RemoteMedia.audioUrl = null
+            RemoteMedia.headers = emptyMap()
+        }
         val info = known ?: VideoInfo.read(this, uri)
         if (info == null) {
             toast("Can't read this video")

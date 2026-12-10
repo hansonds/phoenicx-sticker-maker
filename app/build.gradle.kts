@@ -11,8 +11,8 @@ android {
         applicationId = "org.phoenicx.stickermaker"
         minSdk = 29
         targetSdk = 34
-        versionCode = 4
-        versionName = "3.1.0"
+        versionCode = 5
+        versionName = "3.2.0"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }

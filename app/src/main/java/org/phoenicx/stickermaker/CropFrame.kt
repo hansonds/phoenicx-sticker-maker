@@ -55,13 +55,27 @@ class CropFrame(ctx: Context, private val side: Int, vw: Int, vh: Int) : FrameLa
         val s = 512f / min(vw, vh)
         coverW = vw * s
         coverH = vh * s
-        setBackgroundColor(Color.parseColor("#22252C"))
+        setBackgroundColor(Color.parseColor("#0A0B0E"))
         clipChildren = true
         addView(
             player,
             LayoutParams((coverW * k).roundToInt(), (coverH * k).roundToInt(), Gravity.CENTER)
         )
         addView(overlay, LayoutParams(side, side))
+        applyTransform()
+    }
+
+    /** Called whenever zoom or position changes. */
+    var onChange: (() -> Unit)? = null
+
+    fun setZoomValue(z: Float) {
+        zoom = z.coerceIn(MIN_ZOOM, MAX_ZOOM)
+        applyTransform()
+    }
+
+    fun center() {
+        tx = 0f
+        ty = 0f
         applyTransform()
     }
 
@@ -86,6 +100,7 @@ class CropFrame(ctx: Context, private val side: Int, vw: Int, vh: Int) : FrameLa
         player.scaleY = zoom
         player.translationX = tx * k
         player.translationY = ty * k
+        onChange?.invoke()
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
